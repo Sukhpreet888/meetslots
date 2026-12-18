@@ -1,7 +1,9 @@
-// Meeting room: lobby, WebRTC mesh calls, timer/auto-end, and recording for the elected recorder.
+// Meeting room: lobby, WebRTC mesh calls over Supabase Realtime, timer/auto-end, and recording to Supabase Storage.
 const $ = (id) => document.getElementById(id);
-const code = decodeURIComponent(location.pathname.split('/').pop());
-let ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }] }; // replaced by /api/ice on load
+const code = decodeURIComponent(location.pathname.split('/').filter(Boolean).pop() || '');
+const BUCKET = 'meetslots-recordings';
+const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }, ...(MEETSLOTS_CONFIG.turn ? [MEETSLOTS_CONFIG.turn] : [])] };
+const MAX_PEOPLE = 12;
 const show = (id, on = true) => $(id).classList.toggle('hidden', !on);
 const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 const fmtDur = (ms) => {
@@ -17,8 +19,9 @@ const now = () => Date.now() + clockOffset;
 let camTrack = null, micTrack = null, screenTrack = null;
 let micOn = true, camOn = true;
 // Session state
-let socket = null, joined = false, ended = false, endAt = 0, recorder = null, localTile = null;
-const peers = new Map(); // id -> { pc, name, isHost, stream, tile, pending: [], media: {mic, cam} }
+const clientId = crypto.randomUUID();
+let channel = null, me = null, joined = false, ended = false, endAt = 0, recorder = null, localTile = null, pollTimer = null;
+const peers = new Map(); // clientId -> { pc, name, isHost, stream, tile, pending: [], media }
 
 function showMessage(title, body, { home = false, rejoin = false } = {}) {
   ['lobby', 'stage', 'controls', 'banner'].forEach((id) => show(id, false));
@@ -32,27 +35,32 @@ function showMessage(title, body, { home = false, rejoin = false } = {}) {
   show('message');
 }
 
+async function fetchRoom() {
+  const { data, error } = await sb.rpc('ms_get_room', { p_code: code });
+  if (error) throw error;
+  if (data) clockOffset = data.server_now - Date.now();
+  return data;
+}
+
 // ---------- Lobby ----------
 async function init() {
   try {
-    const res = await fetch(`/api/room/${encodeURIComponent(code)}`);
-    info = await res.json();
-    if (!res.ok) return showMessage('Meeting not found', info.error || 'Check the link and try again.');
+    info = await fetchRoom();
+    if (!info) return showMessage('Meeting not found', 'This meeting link does not exist. Check the link and try again.');
   } catch {
     return showMessage('Can’t reach the server', 'Check your connection and reload.');
   }
-  clockOffset = info.server_now - Date.now();
   endAt = info.end_at;
-  ICE = await fetch('/api/ice').then((r) => r.json()).catch(() => ICE);
   document.title = `${info.title} · MeetSlots`;
   $('r-title').textContent = info.title;
   $('r-time').textContent = `${fmtTime(info.start_at)} – ${fmtTime(info.end_at)}`;
-  if (now() >= info.end_at) return showMessage('This meeting has ended', `It was scheduled for ${new Date(info.start_at).toLocaleString()} – ${fmtTime(info.end_at)}.`, { home: info.is_host });
+  if (info.status === 'ended') return showMessage('This meeting has ended', `It was scheduled for ${new Date(info.start_at).toLocaleString()} – ${fmtTime(info.end_at)}.`, { home: info.is_host });
 
   $('l-title').textContent = info.title;
   $('l-host').textContent = `Hosted by ${info.host_name} · ${new Date(info.start_at).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}, ${fmtTime(info.start_at)} – ${fmtTime(info.end_at)}`;
   $('l-end').textContent = fmtTime(info.end_at);
-  $('l-name').value = info.my_name || localStorage.getItem('meet-name') || '';
+  const { data: { session } } = await sb.auth.getSession();
+  $('l-name').value = (info.is_host && session?.user.user_metadata?.name) || localStorage.getItem('meet-name') || '';
   show('lobby');
   await startLocalMedia();
   lobbyTick();
@@ -98,65 +106,86 @@ function lobbyTick() {
 $('l-join').onclick = join;
 $('l-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('l-join').disabled) join(); });
 
-// ---------- Joining & signaling ----------
-function join() {
-  if (joined || ended) return;
-  const name = $('l-name').value.trim() || 'Guest';
+// ---------- Joining & signaling (Supabase Realtime presence + broadcast) ----------
+async function join() {
+  if (joined || ended || channel) return;
+  const name = $('l-name').value.trim().slice(0, 40) || 'Guest';
   localStorage.setItem('meet-name', name);
   $('l-join').disabled = true;
   $('l-error').textContent = '';
-  if (!socket) setupSocket();
-  socket.emit('join', { code, name }, (res) => {
-    if (res.error === 'not-started') { info.start_at = res.start_at; $('l-join').disabled = false; return lobbyTick(); }
-    if (res.error) { $('l-error').textContent = res.error; $('l-join').disabled = false; return; }
-    joined = true;
-    clockOffset = res.server_now - Date.now();
-    endAt = res.end_at;
-    enterMeeting(name, res);
-    for (const p of res.peers) createPeer(p.id, p.name, p.isHost, true);
-    sendMediaState();
-  });
+  try {
+    info = await fetchRoom();
+  } catch {
+    $('l-error').textContent = 'Can’t reach the server. Check your connection.';
+    $('l-join').disabled = false;
+    return;
+  }
+  if (!info || info.status === 'ended') return showMessage('This meeting has ended', 'The time slot for this meeting is over.', { home: info?.is_host });
+  if (info.status === 'upcoming') { $('l-join').disabled = false; return lobbyTick(); }
+  endAt = info.end_at;
+  me = { name, isHost: !!info.is_host, joinedAt: now() };
+
+  channel = sb.channel(`ms-room-${code}`, { config: { presence: { key: clientId }, broadcast: { self: false } } });
+  channel
+    .on('presence', { event: 'sync' }, reconcile)
+    .on('presence', { event: 'join' }, ({ key, newPresences }) => joined && key !== clientId && !peers.has(key) && addChat(null, `${newPresences[0]?.name || 'Someone'} joined`))
+    .on('presence', { event: 'leave' }, ({ key, leftPresences }) => joined && key !== clientId && addChat(null, `${leftPresences[0]?.name || 'Someone'} left`))
+    .on('broadcast', { event: 'signal' }, ({ payload }) => payload.to === clientId && onSignal(payload))
+    .on('broadcast', { event: 'media' }, ({ payload }) => {
+      const p = peers.get(payload.from);
+      if (p) { p.media = { mic: payload.mic, cam: payload.cam }; updateTile(p.tile, p.media); }
+    })
+    .on('broadcast', { event: 'chat' }, ({ payload }) => addChat(payload.name, payload.text))
+    .on('broadcast', { event: 'end' }, ({ payload }) => endMeeting(payload?.reason || 'The host ended the meeting.'))
+    .subscribe(async (status) => {
+      if (status === 'SUBSCRIBED') {
+        setBanner('');
+        await channel.track(me);
+        if (!joined) {
+          joined = true;
+          enterMeeting(name);
+          addChat(null, 'You joined. Everyone with the link can join until the slot ends.');
+        }
+        sendMediaState();
+      } else if ((status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') && !ended) {
+        if (!joined) {
+          sb.removeChannel(channel); channel = null;
+          $('l-error').textContent = 'Could not connect to the meeting. Please try again.';
+          $('l-join').disabled = false;
+        } else setBanner('Connection lost — reconnecting…');
+      }
+    });
 }
 
-function setupSocket() {
-  socket = io({ reconnectionDelayMax: 3000 });
-  socket.on('peer:joined', ({ id, name, isHost }) => {
-    createPeer(id, name, isHost, false);
-    sendMediaState();
-    addChat(null, `${name} joined`);
-  });
-  socket.on('peer:left', ({ id }) => {
-    const p = peers.get(id);
-    if (p) addChat(null, `${p.name} left`);
-    removePeer(id);
-  });
-  socket.on('peer:media', ({ id, mic, cam }) => {
-    const p = peers.get(id);
-    if (!p) return;
-    p.media = { mic, cam };
-    updateTile(p.tile, p.media);
-  });
-  socket.on('signal', onSignal);
-  socket.on('chat', ({ from, text }) => addChat(from, text));
-  socket.on('recording:start', ({ recId }) => startRecording(recId));
-  socket.on('recording:stop', () => stopRecording());
-  socket.on('recording:status', ({ recording }) => show('rec-ind', recording && joined));
-  socket.on('meeting:ended', ({ reason }) => endMeeting(reason));
-  socket.on('disconnect', (reason) => {
-    if (ended || !joined) return;
-    stopRecording();
-    if (reason === 'io server disconnect') return endMeeting('This meeting has ended.');
-    setBanner('Connection lost — reconnecting…');
-  });
-  socket.io.on('reconnect', () => {
-    if (ended || !joined) return;
-    // Rejoin as a fresh participant.
-    for (const id of [...peers.keys()]) removePeer(id);
-    joined = false;
-    show('stage', false); show('controls', false);
-    setBanner('');
-    join();
-  });
+const send = (event, payload) => channel?.send({ type: 'broadcast', event, payload: { from: clientId, ...payload } });
+const sendSignal = (to, data) => send('signal', { to, name: me.name, isHost: me.isHost, data });
+const sendMediaState = () => joined && send('media', { mic: micOn && !!micTrack, cam: !!screenTrack || (camOn && !!camTrack) });
+
+// Make our peer connections match who is in the room.
+function presenceList() {
+  return Object.entries(channel.presenceState()).map(([id, metas]) => ({ id, ...metas[0] }));
+}
+function reconcile() {
+  if (!channel || ended) return;
+  const list = presenceList();
+  const ids = new Set(list.map((p) => p.id));
+  for (const id of [...peers.keys()]) if (!ids.has(id)) removePeer(id);
+  // Earliest joiners first; anyone beyond the size limit is not connected to.
+  const ordered = list.sort((a, b) => a.joinedAt - b.joinedAt || a.id.localeCompare(b.id));
+  const myIndex = ordered.findIndex((p) => p.id === clientId);
+  if (myIndex >= MAX_PEOPLE) {
+    ended = true;
+    cleanup();
+    return showMessage('This meeting is full', `Up to ${MAX_PEOPLE} people can join a meeting.`);
+  }
+  for (const p of ordered.slice(0, MAX_PEOPLE)) {
+    if (p.id === clientId || peers.has(p.id)) continue;
+    // The later joiner makes the offer, so two people never offer to each other at once.
+    const iAmLater = me.joinedAt > p.joinedAt || (me.joinedAt === p.joinedAt && clientId > p.id);
+    createPeer(p.id, p.name, p.isHost, iAmLater);
+  }
+  if (joined) sendMediaState();
+  scheduleElection();
 }
 
 function createPeer(id, name, isHost, initiator) {
@@ -168,7 +197,7 @@ function createPeer(id, name, isHost, initiator) {
   peers.set(id, peer);
   layout();
 
-  pc.onicecandidate = (e) => e.candidate && socket.emit('signal', { to: id, data: { candidate: e.candidate } });
+  pc.onicecandidate = (e) => e.candidate && sendSignal(id, { candidate: e.candidate.toJSON() });
   pc.ontrack = (e) => {
     if (!peer.stream.getTracks().includes(e.track)) peer.stream.addTrack(e.track);
     peer.tile.video.play().catch(() => {});
@@ -176,9 +205,8 @@ function createPeer(id, name, isHost, initiator) {
   };
   pc.onconnectionstatechange = async () => {
     if (pc.connectionState === 'failed' && initiator) {
-      const offer = await pc.createOffer({ iceRestart: true });
-      await pc.setLocalDescription(offer);
-      socket.emit('signal', { to: id, data: { sdp: pc.localDescription } });
+      await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }));
+      sendSignal(id, { sdp: pc.localDescription.toJSON() });
     }
   };
   if (initiator) {
@@ -187,7 +215,7 @@ function createPeer(id, name, isHost, initiator) {
     attachSenders(pc);
     (async () => {
       await pc.setLocalDescription(await pc.createOffer());
-      socket.emit('signal', { to: id, data: { sdp: pc.localDescription } });
+      sendSignal(id, { sdp: pc.localDescription.toJSON() });
     })();
   }
   return peer;
@@ -201,8 +229,11 @@ function attachSenders(pc) {
   }
 }
 
-async function onSignal({ from, data }) {
-  const peer = peers.get(from);
+async function onSignal({ from, name, isHost, data }) {
+  if (!joined || ended) return;
+  let peer = peers.get(from);
+  // An offer can arrive before our presence list shows the sender.
+  if (!peer && data.sdp?.type === 'offer') peer = createPeer(from, name, isHost, false);
   if (!peer) return;
   const { pc } = peer;
   try {
@@ -212,7 +243,7 @@ async function onSignal({ from, data }) {
         for (const t of pc.getTransceivers()) t.direction = 'sendrecv';
         attachSenders(pc);
         await pc.setLocalDescription(await pc.createAnswer());
-        socket.emit('signal', { to: from, data: { sdp: pc.localDescription } });
+        sendSignal(from, { sdp: pc.localDescription.toJSON() });
       }
       for (const c of peer.pending.splice(0)) await pc.addIceCandidate(c).catch(() => {});
     } else if (data.candidate) {
@@ -234,7 +265,19 @@ function removePeer(id) {
   layout();
 }
 
-const sendMediaState = () => socket?.emit('media:state', { mic: micOn && !!micTrack, cam: !!screenTrack || (camOn && !!camTrack) });
+// ---------- Who records: the host if present, otherwise whoever joined first ----------
+let electionTimer;
+function scheduleElection() {
+  clearTimeout(electionTimer);
+  electionTimer = setTimeout(elect, 1500); // let presence settle first
+}
+function elect() {
+  if (!channel || ended || !joined) return;
+  const list = presenceList().sort((a, b) => (b.isHost - a.isHost) || a.joinedAt - b.joinedAt || a.id.localeCompare(b.id));
+  const iRecord = list[0]?.id === clientId;
+  if (iRecord && !recorder) startRecording();
+  if (!iRecord && recorder) stopRecording();
+}
 
 // ---------- Meeting UI ----------
 function makeTile(name, isLocal) {
@@ -269,12 +312,12 @@ function layout() {
 }
 window.addEventListener('resize', layout);
 
-function enterMeeting(name, res) {
+function enterMeeting(name) {
   clearTimeout(lobbyTimer);
   show('lobby', false); show('message', false);
   show('stage'); show('controls'); show('timer');
-  show('rec-ind', res.recording);
-  show('c-end', res.isHost);
+  show('rec-ind'); // every meeting is recorded by one participant's browser
+  show('c-end', !!info.is_host);
   if (!localTile) {
     localTile = makeTile(name + ' (you)', true);
     $('videos').prepend(localTile.el);
@@ -282,6 +325,17 @@ function enterMeeting(name, res) {
   refreshLocal();
   layout();
   timerTick();
+  pollTimer = setInterval(pollRoom, 15000);
+}
+
+// Catch a host ending the meeting early (or deleting it) even if a broadcast was missed.
+async function pollRoom() {
+  try {
+    const r = await fetchRoom();
+    if (!r) return endMeeting('The host deleted this meeting.');
+    endAt = r.end_at;
+    if (r.status === 'ended') endMeeting('This meeting has ended.');
+  } catch { /* offline: the local timer still ends the meeting */ }
 }
 
 function refreshLocal() {
@@ -346,18 +400,22 @@ $('c-copy').onclick = async () => {
 };
 $('c-leave').onclick = async () => {
   ended = true;
+  setBanner('Leaving — saving recording…');
   await stopRecording();
   cleanup();
   showMessage('You left the meeting', `It's still open until ${fmtTime(endAt)}.`, { rejoin: now() < endAt });
 };
 $('c-end').onclick = async () => {
   if (!confirm('End this meeting for everyone?')) return;
-  await fetch(`/api/slots/${info.id}/end`, { method: 'POST' });
+  const { error } = await sb.from('ms_slots').update({ ended_early_at: new Date().toISOString() }).eq('id', info.id);
+  if (error) return alert('Could not end the meeting: ' + error.message);
+  await send('end', { reason: 'The host ended the meeting.' });
+  endMeeting('You ended the meeting for everyone.');
 };
 $('chat-form').onsubmit = (e) => {
   e.preventDefault();
-  const text = $('chat-input').value.trim();
-  if (text) socket.emit('chat', text);
+  const text = $('chat-input').value.trim().slice(0, 1000);
+  if (text) { send('chat', { name: me.name, text }); addChat(me.name, text); }
   $('chat-input').value = '';
 };
 function addChat(from, text) {
@@ -388,12 +446,14 @@ function timerTick() {
   $('timer').classList.toggle('crit', left <= 60000);
   if (left <= 5 * 60000 && left > 60000 && !warned5) { warned5 = true; setBanner('This meeting ends automatically in 5 minutes.', 8000); }
   if (left <= 60000 && !warned1) { warned1 = true; setBanner('This meeting ends automatically in 1 minute.', 10000); }
-  if (left < -10000) return endMeeting('This meeting slot has ended.'); // fallback if the server message was missed
+  if (left <= 0) return endMeeting('This meeting slot has ended.');
   setTimeout(timerTick, 500);
 }
 
+let ending = false;
 async function endMeeting(reason) {
-  if (ended && !joined) return;
+  if (ending) return;
+  ending = true;
   ended = true;
   setBanner('Meeting ending — saving recording…');
   await stopRecording();
@@ -403,15 +463,19 @@ async function endMeeting(reason) {
 
 function cleanup() {
   joined = false;
+  clearInterval(pollTimer);
+  clearTimeout(electionTimer);
   for (const id of [...peers.keys()]) removePeer(id);
   for (const t of [camTrack, micTrack, screenTrack]) t?.stop();
-  socket?.disconnect();
+  if (channel) { channel.untrack().catch(() => {}); sb.removeChannel(channel); channel = null; }
 }
 
-// ---------- Recording (runs only in the browser the server picks as recorder) ----------
+// ---------- Recording (runs only in the elected recorder's browser) ----------
 class MeetingRecorder {
-  constructor(recId) {
-    this.recId = recId;
+  constructor(rec) {
+    this.rec = rec; // { id, folder }
+    this.key = rec.folder.split('/')[1].split('-').slice(1).join('-');
+    this.part = 0; this.size = 0;
     this.canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 });
     this.ctx = this.canvas.getContext('2d');
     this.audio = new AudioContext();
@@ -427,17 +491,29 @@ class MeetingRecorder {
 
     const stream = new MediaStream([this.canvas.captureStream(25).getVideoTracks()[0], this.dest.stream.getAudioTracks()[0]]);
     const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m));
-    this.rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1_500_000 });
-    this.rec.ondataavailable = (e) => {
+    this.mr = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1_500_000 });
+    this.mr.ondataavailable = (e) => {
       if (!e.data.size) return;
-      this.uploads = this.uploads.then(async () => {
-        const data = await e.data.arrayBuffer();
-        await new Promise((r) => socket.timeout(10000).emit('recording:chunk', { recId: this.recId, data }, r));
-      });
+      const blob = e.data, n = ++this.part;
+      this.uploads = this.uploads.then(() => this.upload(blob, n));
     };
-    this.rec.start(3000);
+    this.mr.start(10000); // one chunk every 10 seconds
     document.addEventListener('click', this.resume = () => this.audio.resume());
     this.audio.resume().catch(() => {});
+  }
+
+  async upload(blob, n) {
+    const path = `${this.rec.folder}/${String(n).padStart(6, '0')}.webm`;
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'video/webm', upsert: false });
+      if (!error || /exists|duplicate/i.test(error.message)) {
+        this.size += blob.size;
+        await sb.rpc('ms_recording_progress', { p_id: this.rec.id, p_key: this.key, p_parts: n, p_size: this.size, p_finished: false });
+        return;
+      }
+      console.warn('Recording upload failed, retrying', error.message);
+      await new Promise((r) => setTimeout(r, 1500 * attempt));
+    }
   }
 
   syncAudio() {
@@ -500,31 +576,37 @@ class MeetingRecorder {
   }
 
   async stop() {
-    if (this.rec.state !== 'inactive') {
-      const done = new Promise((r) => this.rec.addEventListener('stop', r, { once: true }));
-      this.rec.stop();
+    if (this.mr.state !== 'inactive') {
+      const done = new Promise((r) => this.mr.addEventListener('stop', r, { once: true }));
+      this.mr.stop();
       await done;
     }
     this.ticker.terminate();
     document.removeEventListener('click', this.resume);
-    await Promise.race([this.uploads, new Promise((r) => setTimeout(r, 5000))]);
+    await Promise.race([this.uploads, new Promise((r) => setTimeout(r, 15000))]);
+    await sb.rpc('ms_recording_progress', { p_id: this.rec.id, p_key: this.key, p_parts: this.part, p_size: this.size, p_finished: true });
     this.audio.close();
   }
 }
 
-function startRecording(recId) {
-  if (recorder?.recId === recId) return;
-  stopRecording();
+let startingRecording = false;
+async function startRecording() {
+  if (recorder || startingRecording || ended) return;
+  startingRecording = true;
   try {
-    recorder = new MeetingRecorder(recId);
+    const { data, error } = await sb.rpc('ms_start_recording', { p_code: code, p_name: me.name });
+    if (error) throw error;
+    if (!ended && joined) recorder = new MeetingRecorder(data);
   } catch (err) {
     console.error('Recording could not start', err);
+  } finally {
+    startingRecording = false;
   }
 }
 async function stopRecording() {
   const r = recorder;
   recorder = null;
-  if (r) await r.stop().catch(() => {});
+  if (r) await r.stop().catch((err) => console.warn('stop recording', err));
 }
 
 window.addEventListener('beforeunload', (e) => {

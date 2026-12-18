@@ -1,48 +1,56 @@
 # MeetSlots
 
-A video meeting app built around time slots.
+A video meeting app built around time slots. It runs as a static site on **Vercel**, with **Supabase** for logins, the database, live call setup and recording storage.
 
-- **Accounts:** people sign up and log in. Each user can create as many slots as they like.
+- **Accounts:** people sign up and log in with email and password. Each user can create as many slots as they like.
 - **Time slots:** "Create a day of time slots" makes 10 slots by default: 10:00–10:45, 11:00–11:45 and so on up to 19:00–19:45. You can change the date, first start time, number of slots, length and break. You can also add single slots at any time.
-- **One link per slot:** every slot gets its own link (`/room/abc-defg-hijkl`). Guests don't need an account. They just open the link and type their name.
+- **One link per slot:** every slot gets its own link (`/room/abc-defg-hijkl`). Guests don't need an account. They open the link and type their name.
 - **Waiting room:** anyone who opens a link early sees a countdown and is let in automatically when the slot starts.
-- **Auto-end:** a timer shows how long is left, with warnings at 5 minutes and 1 minute. At the slot's end time the server ends the meeting for everyone and the link stops working. The host can also end a meeting early.
-- **Recording:** every meeting is recorded automatically as a 1280×720 WebM video: all participants in a grid, with everyone's audio mixed in. Recordings show up under each slot on the dashboard, where you can play, download or delete them.
-- In the meeting: mute, camera on/off, screen share, chat and a copy-invite-link button.
+- **Auto-end:** a timer shows how long is left, with warnings at 5 minutes and 1 minute. At the end time the meeting ends for everyone and the link stops working. The host can also end a meeting early.
+- **Recording:** every meeting is recorded as a 1280×720 WebM video, with all participants in a grid and everyone's audio. Recordings appear under each slot on the dashboard, where you can play, download or delete them.
+- In the meeting: mute, camera on/off, screen share, chat and an invite-link button.
 
-## Run it
+## How it fits together
 
-Requires Node.js 22.13 or newer (it uses the built-in `node:sqlite`, so there's no database to install).
+| Piece | Where |
+|---|---|
+| Website (`public/`) | Vercel. Static files only, no server code. `vercel.json` routes `/room/<code>` to `room.html`. |
+| Logins | Supabase Auth (email + password) |
+| Slots and recording info | Supabase tables `ms_slots`, `ms_recordings`, protected by row-level security |
+| Call setup (who's in the room, WebRTC signaling, chat) | Supabase Realtime (presence + broadcast) on channel `ms-room-<code>` |
+| Recordings | Supabase Storage bucket `meetslots-recordings` (private) |
+
+The database setup is in `supabase/schema.sql`. It has already been applied to the Supabase project named in `public/config.js`. The URL and publishable key in that file are meant to be public; the security rules in the database protect the data.
+
+**Security rules:**
+- Only a slot's owner can see, change or delete it, or its recordings.
+- Guests can only read a meeting's public info: title, times and host name.
+- Guests can only upload recording chunks to a secret folder, and only while that meeting is live.
+
+**Recording.**
+- One participant's browser records the meeting: the host if present, otherwise whoever joined first. It draws all videos onto a canvas, mixes all audio, and uploads a chunk to Supabase Storage every 10 seconds.
+- If that person leaves, someone else takes over, and the dashboard shows the recording as "Part 2".
+- When you play or download a recording, the dashboard joins the chunks back into one `.webm` file.
+- If nobody joins a slot, there's no recording for it.
+
+**Calls** are a WebRTC mesh: everyone connects to everyone. This works well for up to about 6 people, and the app caps a room at 12.
+
+## Deploying
+
+Vercel deploys automatically from the `main` branch of this repository. There's no build step and no environment variables.
+
+To run it locally, serve the `public/` folder with any static server that sends `/room/*` to `room.html`. For example:
 
 ```bash
-npm install
+npx vercel dev
 ```
 
-```bash
-npm start
-```
+## Supabase settings to check
 
-Then open http://localhost:3000. Data is stored in `./data`: `app.db` holds users and slots, and `recordings/` holds the videos. Set `PORT` or `DATA_DIR` to change these.
+These are in the Supabase dashboard under **Authentication**:
 
-## Putting it online (Render)
+- **Email confirmation:** new users must click a link in a confirmation email before they can log in. Supabase's built-in email sender is limited to a few emails per hour, which is meant for testing only. For real use, either turn on **Custom SMTP** (Authentication → Emails → SMTP settings), for example with Resend, SendGrid or Gmail, or turn off **Confirm email** (Authentication → Sign In / Providers → Email). These settings are shared with any other app in the same Supabase project.
+- **URL configuration:** add your Vercel address, e.g. `https://meetslots.vercel.app`, under Authentication → URL Configuration → Redirect URLs, so confirmation links bring people back to MeetSlots.
+- **Storage:** Supabase's free plan includes 1 GB of file storage, which is about two 45-minute recorded meetings. Delete old recordings from the dashboard, or upgrade to Pro for 100 GB.
 
-The repo includes `render.yaml`, so Render can set everything up for you, including HTTPS, WebSockets and a 10 GB disk that keeps accounts and recordings.
-
-1. Push this folder to a GitHub repository.
-2. Sign in at https://dashboard.render.com, then choose **New → Blueprint** and pick the repository.
-3. Click **Apply**. After a few minutes the app is live at `https://meetslots-xxxx.onrender.com`.
-
-Render needs a paid plan for a persistent disk: about $7/month for the Starter instance plus about $0.25/GB per month for the disk. On the free plan, all data would be wiped on every restart.
-
-**Optional TURN relay.** Calls connect directly between browsers. People on strict office or mobile networks may need a TURN relay. Get one from a provider like Metered or Twilio, then set `TURN_URLS` (comma-separated), `TURN_USERNAME` and `TURN_CREDENTIAL` in Render's Environment tab.
-
-**Your own domain.** In Render, go to Settings → Custom Domains and add a CNAME at your DNS provider.
-
-**Other hosts.** The `Dockerfile` works on Railway, Fly.io or any VPS. Mount a persistent volume at `/data` and serve the app over HTTPS, because browsers block camera access on plain HTTP.
-
-## How it works
-
-- `server.js`: Express + Socket.IO. It handles accounts (scrypt-hashed passwords, HttpOnly session cookies), slot CRUD, signaling for WebRTC, a per-room timer that ends the meeting at the slot's end, and receiving recording chunks.
-- Calls are a WebRTC mesh: every participant connects to every other one. This works well for up to about 6 people. The app caps a room at 12.
-- Recording happens in one participant's browser. The server picks the host if they're present, otherwise whoever has been in the room longest. That browser draws all videos onto a canvas, mixes all audio, and uploads a chunk every 3 seconds, so almost nothing is lost if the meeting ends abruptly. If the recorder leaves, another participant takes over and the next part is saved as "Part 2".
-- If nobody joins a slot, there is no recording for it.
+**Optional TURN relay.** People on strict office or mobile networks may need a TURN relay to connect. Get one from a provider like Metered or Twilio and set `turn` in `public/config.js`.
