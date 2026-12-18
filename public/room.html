@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Meeting · MeetSlots</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body class="room-body">
+  <div class="room-top">
+    <div><span class="title" id="r-title">Loading…</span> <span class="muted" id="r-time"></span></div>
+    <div class="row" style="align-items:center">
+      <span class="rec-dot hidden" id="rec-ind">REC</span>
+      <span class="timer hidden" id="timer"></span>
+    </div>
+  </div>
+
+  <!-- Lobby (before joining) -->
+  <div class="lobby hidden" id="lobby">
+    <div class="lobby-card">
+      <div class="tile local"><video id="preview" class="mirror" autoplay playsinline muted></video><div class="avatar hidden" id="preview-off"><span>🎥</span></div></div>
+      <div>
+        <h1 id="l-title"></h1>
+        <p class="muted" id="l-host"></p>
+        <div id="l-wait" class="hidden"><div class="muted">Starts in</div><div class="countdown" id="l-countdown"></div><p class="muted" style="margin-top:-8px">You'll be let in automatically when it starts.</p></div>
+        <div class="field"><label for="l-name">Your name</label><input id="l-name" maxlength="40" /></div>
+        <div class="row" style="margin-bottom:14px">
+          <button id="l-mic" type="button">🎤 Mic on</button>
+          <button id="l-cam" type="button">📷 Camera on</button>
+        </div>
+        <p class="muted" style="font-size:13px">This meeting is recorded and ends automatically at <b id="l-end"></b>.</p>
+        <div class="error" id="l-error"></div>
+        <button class="primary" id="l-join">Join meeting</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In meeting -->
+  <div class="banner hidden" id="banner"></div>
+  <div class="stage hidden" id="stage">
+    <div class="videos" id="videos"></div>
+    <div class="chat hidden" id="chat">
+      <div class="msgs" id="msgs"></div>
+      <form id="chat-form"><input id="chat-input" placeholder="Message everyone" autocomplete="off" /><button class="primary">Send</button></form>
+    </div>
+  </div>
+  <div class="controls hidden" id="controls">
+    <button id="c-mic" title="Mute / unmute">🎤 Mute</button>
+    <button id="c-cam" title="Camera on / off">📷 Stop video</button>
+    <button id="c-screen" title="Share your screen">🖥 Share screen</button>
+    <button id="c-chat" title="Chat">💬 Chat</button>
+    <button id="c-copy" title="Copy invite link">🔗 Invite</button>
+    <button id="c-end" class="danger solid hidden" title="End meeting for everyone">End for all</button>
+    <button id="c-leave" class="danger">Leave</button>
+  </div>
+
+  <!-- Messages -->
+  <div class="center-msg hidden" id="message"><div><h1 id="m-title"></h1><p class="muted" id="m-body"></p><a class="btn" href="/" id="m-home">Go to dashboard</a></div></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/room.js"></script>
+</body>
+</html>

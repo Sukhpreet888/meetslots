@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: meetslots
+    runtime: node
+    plan: starter            # a paid plan is needed for a persistent disk (recordings + accounts)
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATA_DIR
+        value: /var/data
+      # Optional TURN relay for people on strict networks:
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
+    disk:
+      name: meetslots-data
+      mountPath: /var/data
+      sizeGB: 10

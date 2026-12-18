@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MeetSlots</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- Login / sign up -->
+  <div id="auth-view" class="auth-wrap hidden">
+    <div class="card auth">
+      <div class="brand"><div class="logo">▶</div> MeetSlots</div>
+      <div class="tabs">
+        <button id="tab-login" class="active" type="button">Log in</button>
+        <button id="tab-signup" type="button">Sign up</button>
+      </div>
+      <form id="auth-form">
+        <div class="field hidden" id="name-field"><label for="a-name">Your name</label><input id="a-name" autocomplete="name" /></div>
+        <div class="field"><label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required /></div>
+        <div class="field"><label for="a-pass">Password</label><input id="a-pass" type="password" autocomplete="current-password" required minlength="6" /></div>
+        <div class="error" id="auth-error"></div>
+        <button class="primary" style="width:100%;justify-content:center" id="auth-submit">Log in</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Dashboard -->
+  <div id="dash-view" class="hidden">
+    <div class="topbar">
+      <div class="brand"><div class="logo">▶</div> MeetSlots</div>
+      <div class="row" style="align-items:center">
+        <span class="muted" id="me-name"></span>
+        <button id="logout" class="small">Log out</button>
+      </div>
+    </div>
+
+    <div class="container">
+      <div class="grid2">
+        <form class="card" id="day-form">
+          <h2>Create a day of time slots</h2>
+          <p class="muted" style="margin-top:0">Each slot gets its own meeting link, is recorded, and ends automatically.</p>
+          <div class="row">
+            <div class="field"><label for="d-date">Date</label><input type="date" id="d-date" required /></div>
+            <div class="field"><label for="d-title">Title</label><input id="d-title" value="Meeting" /></div>
+          </div>
+          <div class="row">
+            <div class="field"><label for="d-first">First starts at</label><input type="time" id="d-first" value="10:00" required /></div>
+            <div class="field"><label for="d-count">Number of slots</label><input type="number" id="d-count" value="10" min="1" max="48" required /></div>
+          </div>
+          <div class="row">
+            <div class="field"><label for="d-len">Length (min)</label><input type="number" id="d-len" value="45" min="5" max="720" required /></div>
+            <div class="field"><label for="d-gap">Break after each (min)</label><input type="number" id="d-gap" value="15" min="0" max="720" required /></div>
+          </div>
+          <div class="preview" id="d-preview"></div>
+          <div class="error" id="day-error"></div>
+          <button class="primary">Create slots</button>
+        </form>
+
+        <form class="card" id="one-form">
+          <h2>Add a single slot</h2>
+          <p class="muted" style="margin-top:0">Any date and time you like.</p>
+          <div class="field"><label for="o-title">Title</label><input id="o-title" value="Meeting" /></div>
+          <div class="field"><label for="o-date">Date</label><input type="date" id="o-date" required /></div>
+          <div class="row">
+            <div class="field"><label for="o-start">Start</label><input type="time" id="o-start" value="10:00" required /></div>
+            <div class="field"><label for="o-end">End</label><input type="time" id="o-end" value="10:45" required /></div>
+          </div>
+          <div class="error" id="one-error"></div>
+          <button class="primary">Add slot</button>
+        </form>
+      </div>
+
+      <div class="toolbar">
+        <h1 style="margin:0">Your meetings</h1>
+        <label class="muted" style="display:flex;gap:8px;align-items:center;margin:0">
+          <input type="checkbox" id="show-past" style="width:auto" /> Show ended meetings
+        </label>
+      </div>
+      <div id="slot-list"></div>
+    </div>
+  </div>
+
+  <dialog id="player">
+    <div class="toolbar"><h2 style="margin:0" id="player-title">Recording</h2><button id="player-close" class="small">Close</button></div>
+    <video id="player-video" controls></video>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
