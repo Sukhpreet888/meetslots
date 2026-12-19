@@ -1,7 +1,15 @@
 -- MeetSlots: weekly repeating slots (run after schema.sql). Already applied to the project in public/config.js.
 -- A weekly slot keeps the same link every week on its weekday(s), at a wall-clock time in the creator's time zone.
+-- Validate a time zone by trying to use it (pg_timezone_names is too slow to scan per row).
 create or replace function ms_private.ms_valid_tz(p text) returns boolean
-language sql stable set search_path = '' as $$ select exists (select 1 from pg_catalog.pg_timezone_names where name = p) $$;
+language plpgsql stable set search_path = '' as $$
+begin
+  if p is null or length(p) > 64 or p !~ '^[A-Za-z][A-Za-z0-9_+/-]*$' then return false; end if;
+  perform now() at time zone p;
+  return true;
+exception when others then
+  return false;
+end $$;
 grant execute on function ms_private.ms_valid_tz(text) to anon, authenticated;
 
 alter table public.ms_slots
