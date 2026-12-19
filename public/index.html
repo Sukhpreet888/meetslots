@@ -19,8 +19,28 @@
         <div class="field hidden" id="name-field"><label for="a-name">Your name</label><input id="a-name" autocomplete="name" /></div>
         <div class="field"><label for="a-email">Email</label><input id="a-email" type="email" autocomplete="email" required /></div>
         <div class="field"><label for="a-pass">Password</label><input id="a-pass" type="password" autocomplete="current-password" required minlength="6" /></div>
+        <div class="forgot-row" id="forgot-row"><button type="button" class="linkbtn" id="forgot-link">Forgot password?</button></div>
         <div class="error" id="auth-error"></div>
         <button class="primary" style="width:100%;justify-content:center" id="auth-submit">Log in</button>
+      </form>
+
+      <form id="forgot-form" class="hidden">
+        <h2>Reset your password</h2>
+        <p class="muted" style="margin-top:0">Enter your account's email and we'll send you a link to set a new password.</p>
+        <div class="field"><label for="f-email">Email</label><input id="f-email" type="email" autocomplete="email" required /></div>
+        <div class="error" id="forgot-error"></div>
+        <div class="notice hidden" id="forgot-done"></div>
+        <button class="primary" style="width:100%;justify-content:center" id="forgot-submit">Send reset link</button>
+        <div class="forgot-row" style="justify-content:center;margin-top:12px"><button type="button" class="linkbtn" id="forgot-back">Back to log in</button></div>
+      </form>
+
+      <form id="reset-form" class="hidden">
+        <h2>Set a new password</h2>
+        <p class="muted" style="margin-top:0" id="reset-for"></p>
+        <div class="field"><label for="r-pass">New password</label><input id="r-pass" type="password" autocomplete="new-password" required minlength="6" /></div>
+        <div class="field"><label for="r-pass2">Repeat new password</label><input id="r-pass2" type="password" autocomplete="new-password" required minlength="6" /></div>
+        <div class="error" id="reset-error"></div>
+        <button class="primary" style="width:100%;justify-content:center" id="reset-submit">Save new password</button>
       </form>
     </div>
   </div>

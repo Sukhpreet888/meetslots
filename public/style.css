@@ -135,3 +135,8 @@ dialog video { width: 100%; border-radius: 8px; background: #000; }
 .section-title .muted { font-size: 14px; font-weight: 400; }
 .badge.weekly { background: rgba(240,166,58,.15); color: var(--warn); }
 .next { font-size: 13px; color: var(--muted); }
+
+.linkbtn { background: none; border: 0; padding: 0; color: var(--accent); font-size: 13px; cursor: pointer; }
+.linkbtn:hover { text-decoration: underline; border: 0; }
+.forgot-row { display: flex; justify-content: flex-end; margin: -4px 0 4px; }
+.notice { background: rgba(47,191,113,.12); color: #7ee0a8; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin: 6px 0 10px; }

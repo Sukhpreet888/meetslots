@@ -27,6 +27,7 @@ function setMode(m) {
   $('tab-signup').classList.toggle('active', m === 'signup');
   $('name-field').classList.toggle('hidden', m === 'login');
   $('a-name').required = m === 'signup';
+  $('forgot-row').classList.toggle('hidden', m !== 'login');
   $('a-pass').autocomplete = m === 'login' ? 'current-password' : 'new-password';
   $('auth-submit').textContent = m === 'login' ? 'Log in' : 'Create account';
   $('auth-error').textContent = '';
@@ -59,6 +60,73 @@ $('auth-form').onsubmit = async (e) => {
     $('auth-submit').disabled = false;
   }
 };
+// ---------- Password reset ----------
+// Which part of the login card is showing: the login/sign-up form, "forgot password", or "set a new password".
+function showAuthPanel(panel) {
+  $('auth-view').classList.remove('hidden');
+  $('dash-view').classList.add('hidden');
+  document.querySelector('#auth-view .tabs').classList.toggle('hidden', panel !== 'login');
+  $('auth-form').classList.toggle('hidden', panel !== 'login');
+  $('forgot-form').classList.toggle('hidden', panel !== 'forgot');
+  $('reset-form').classList.toggle('hidden', panel !== 'reset');
+}
+$('forgot-link').onclick = () => {
+  $('f-email').value = $('a-email').value;
+  $('forgot-error').textContent = '';
+  $('forgot-done').classList.add('hidden');
+  $('forgot-submit').classList.remove('hidden');
+  showAuthPanel('forgot');
+  $('f-email').focus();
+};
+$('forgot-back').onclick = () => { showAuthPanel('login'); setMode('login'); };
+$('forgot-form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('forgot-error').textContent = '';
+  $('forgot-submit').disabled = true;
+  try {
+    const email = $('f-email').value.trim();
+    check(await sb.auth.resetPasswordForEmail(email, { redirectTo: `${location.origin}/` }));
+    $('forgot-done').textContent = `If there's an account for ${email}, a reset link is on its way. Check your inbox and spam folder. The link works once and expires after an hour.`;
+    $('forgot-done').classList.remove('hidden');
+    $('forgot-submit').classList.add('hidden');
+  } catch (err) {
+    $('forgot-error').textContent = /rate limit|too many|seconds/i.test(err.message)
+      ? 'Too many reset emails were requested. Please wait a few minutes and try again.'
+      : err.message;
+  } finally {
+    $('forgot-submit').disabled = false;
+  }
+};
+
+// Arriving from the reset email: the URL carries a one-time login marked type=recovery.
+let recovering = /type=recovery/.test(location.hash);
+function showResetForm(user) {
+  recovering = true;
+  $('reset-for').textContent = user?.email ? `For ${user.email}` : '';
+  $('reset-error').textContent = '';
+  showAuthPanel('reset');
+  $('r-pass').focus();
+}
+$('reset-form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('reset-error').textContent = '';
+  const pass = $('r-pass').value;
+  if (pass.length < 6) return ($('reset-error').textContent = 'Password must be at least 6 characters.');
+  if (pass !== $('r-pass2').value) return ($('reset-error').textContent = 'The two passwords don’t match.');
+  $('reset-submit').disabled = true;
+  try {
+    const { user } = check(await sb.auth.updateUser({ password: pass }));
+    recovering = false;
+    history.replaceState(null, '', location.pathname);
+    toast('Your password has been changed.', 3000);
+    showDashboard(user);
+  } catch (err) {
+    $('reset-error').textContent = /different from the old/i.test(err.message) ? 'Please choose a password you haven’t used before.' : err.message;
+  } finally {
+    $('reset-submit').disabled = false;
+  }
+};
+
 $('logout').onclick = async () => {
   await sb.auth.signOut();
   location.reload();
@@ -361,11 +429,23 @@ function showDashboard(user) {
   loadSlots();
   setInterval(loadSlots, 20000);
 }
+// An expired or already-used email link comes back with an error in the URL.
+const linkError = new URLSearchParams(location.hash.slice(1)).get('error_description');
+if (linkError) {
+  recovering = false;
+  history.replaceState(null, '', location.pathname);
+  $('auth-error').textContent = /expired|invalid/i.test(linkError)
+    ? 'That email link has expired or was already used. Request a new one with "Forgot password?".'
+    : linkError.replace(/\+/g, ' ');
+}
 sb.auth.getSession().then(({ data }) => {
+  if (recovering) return data.session ? showResetForm(data.session.user) : showAuthPanel('login');
   if (data.session) showDashboard(data.session.user);
   else $('auth-view').classList.remove('hidden');
 });
-// Arriving from an email confirmation link logs the user in.
+// Arriving from an email confirmation link logs the user in; a reset link asks for a new password first.
 sb.auth.onAuthStateChange((event, session) => {
+  if (event === 'PASSWORD_RECOVERY') return showResetForm(session?.user);
+  if (recovering) return;
   if (session && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) showDashboard(session.user);
 });
