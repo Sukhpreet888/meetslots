@@ -238,6 +238,7 @@ async function loadSlots() {
   try {
     const rows = check(await sb.from('ms_slots')
       .select('id, title, code, recur_days, start_min, duration_min, tz, occ_start:ms_occ_start, occ_end:ms_occ_end, ms_recordings(id, upload_key, started_at, finished_at, parts, size, occ_start)')
+      .eq('user_id', me.id) // admins can read every slot; the dashboard shows only your own
       .order('id'));
     slots = rows.map((s) => ({
       ...s,
@@ -432,9 +433,12 @@ $('player').addEventListener('cancel', closePlayer);
 
 // ---------- Boot ----------
 let booted = false;
+let me = null;
 function showDashboard(user) {
   if (booted) return;
   booted = true;
+  me = user;
+  sb.rpc('ms_is_admin').then(({ data }) => data && $('admin-link').classList.remove('hidden'));
   $('auth-view').classList.add('hidden');
   $('dash-view').classList.remove('hidden');
   $('me-name').textContent = user.user_metadata?.name || user.email;

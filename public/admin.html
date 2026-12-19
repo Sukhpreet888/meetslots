@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Admin · MeetSlots</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand"><div class="logo">▶</div> MeetSlots <span class="badge weekly" style="margin-left:4px">Admin</span></div>
+    <div class="row" style="align-items:center">
+      <a class="btn small" href="/">My dashboard</a>
+      <span class="muted" id="me-name"></span>
+    </div>
+  </div>
+
+  <div class="container">
+    <div id="denied" class="empty hidden"></div>
+
+    <div id="admin" class="hidden">
+      <div class="stats" id="stats"></div>
+
+      <div class="toolbar">
+        <h1 style="margin:0">All accounts</h1>
+        <input id="search" placeholder="Search email or name" style="max-width:280px" />
+      </div>
+      <p class="muted" style="margin-top:0">Passwords are stored encrypted and can't be viewed by anyone. To help someone who's locked out, send them a reset email or set a temporary password.</p>
+      <div id="users"></div>
+    </div>
+  </div>
+
+  <dialog id="player">
+    <div class="toolbar"><h2 style="margin:0" id="player-title">Recording</h2><button id="player-close" class="small">Close</button></div>
+    <video id="player-video" controls></video>
+  </dialog>
+
+  <dialog id="pw-dialog">
+    <form id="pw-form" method="dialog">
+      <h2>Set a temporary password</h2>
+      <p class="muted" style="margin-top:0" id="pw-for"></p>
+      <div class="field">
+        <label for="pw-input">Temporary password</label>
+        <div class="row" style="flex-wrap:nowrap"><input id="pw-input" autocomplete="off" minlength="8" required /><button type="button" class="small" id="pw-gen">New</button></div>
+      </div>
+      <p class="muted" style="font-size:13px">Give this password to the person privately. They should change it with "Forgot password?" or by setting a new one after they log in. Saving it also signs them out on other devices and confirms their email.</p>
+      <div class="error" id="pw-error"></div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" id="pw-cancel">Cancel</button>
+        <button class="primary" id="pw-save" value="save">Set password</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/vendor/supabase.js"></script>
+  <script src="/config.js"></script>
+  <script src="/admin.js"></script>
+</body>
+</html>

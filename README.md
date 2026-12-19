@@ -11,6 +11,7 @@ A video meeting app built around time slots. It runs as a static site on **Verce
 - **Time zones:** weekly times are saved in the time zone of the person who created them, and everyone sees them converted to their own local time.
 - **Recording:** every meeting is recorded as a 1280×720 WebM video, with all participants in a grid and everyone's audio. Recordings appear under each slot on the dashboard, where you can play, download or delete them.
 - In the meeting: mute, camera on/off, screen share, chat and an invite-link button.
+- **Super admin page (`/admin`):** admins see every account, with name, sign-up date, last login and usage, plus each account's meetings, links and recordings. Admins can play, download or delete any recording, delete slots or accounts, send a password reset email, or set a temporary password. Passwords are stored encrypted, so nobody can view them, including admins. The admin is `sukhpreet7991@gmail.com`; `supabase/003_super_admin.sql` shows how to add another admin.
 
 ## How it fits together
 
@@ -22,7 +23,7 @@ A video meeting app built around time slots. It runs as a static site on **Verce
 | Call setup (who's in the room, WebRTC signaling, chat) | Supabase Realtime (presence + broadcast) on channel `ms-room-<code>` |
 | Recordings | Supabase Storage bucket `meetslots-recordings` (private) |
 
-The database setup is in `supabase/schema.sql`, followed by `supabase/002_weekly_slots.sql`. It has already been applied to the Supabase project named in `public/config.js`. The URL and publishable key in that file are meant to be public; the security rules in the database protect the data.
+The database setup is in `supabase/schema.sql`, followed by `supabase/002_weekly_slots.sql` and `supabase/003_super_admin.sql`. It has already been applied to the Supabase project named in `public/config.js`. The URL and publishable key in that file are meant to be public; the security rules in the database protect the data.
 
 **Security rules:**
 - Only a slot's owner can see, change or delete it, or its recordings.
