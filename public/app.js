@@ -20,6 +20,17 @@ const check = ({ data, error }) => {
 };
 
 // ---------- Auth ----------
+function friendlyAuthError(msg, kind = 'signup') {
+  if (/invalid login/i.test(msg)) return 'Wrong email or password.';
+  if (/email not confirmed/i.test(msg)) return 'Please confirm your email first: click the link in the confirmation email we sent you.';
+  if (/email rate limit|over_email_send_rate_limit/i.test(msg))
+    return kind === 'reset'
+      ? 'Too many emails have been sent in the last hour, so we can’t send a reset link right now. Please try again in about an hour.'
+      : 'Too many sign-up emails have been sent in the last hour, so new sign-ups are paused for now. Please try again in about an hour.';
+  if (/only request this after|too many|rate limit/i.test(msg)) return 'Please wait a minute before trying again.';
+  if (/already registered/i.test(msg)) return 'An account with this email already exists. Log in, or use "Forgot password?".';
+  return msg;
+}
 let mode = 'login';
 function setMode(m) {
   mode = m;
@@ -44,6 +55,12 @@ $('auth-form').onsubmit = async (e) => {
       const name = $('a-name').value.trim();
       if (password.length < 6) throw new Error('Password must be at least 6 characters.');
       const data = check(await sb.auth.signUp({ email, password, options: { data: { name }, emailRedirectTo: location.origin } }));
+      // Supabase answers a sign-up for an existing email with a user that has no identities.
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        setMode('login');
+        $('auth-error').textContent = 'An account with this email already exists. Log in, or use "Forgot password?" if you don’t remember the password.';
+        return;
+      }
       if (!data.session) {
         setMode('login');
         $('auth-error').textContent = 'Account created. Check your email for a confirmation link, then log in here.';
@@ -55,7 +72,7 @@ $('auth-form').onsubmit = async (e) => {
       showDashboard(data.user);
     }
   } catch (err) {
-    $('auth-error').textContent = /invalid login/i.test(err.message) ? 'Wrong email or password.' : err.message;
+    $('auth-error').textContent = friendlyAuthError(err.message);
   } finally {
     $('auth-submit').disabled = false;
   }
@@ -90,9 +107,7 @@ $('forgot-form').onsubmit = async (e) => {
     $('forgot-done').classList.remove('hidden');
     $('forgot-submit').classList.add('hidden');
   } catch (err) {
-    $('forgot-error').textContent = /rate limit|too many|seconds/i.test(err.message)
-      ? 'Too many reset emails were requested. Please wait a few minutes and try again.'
-      : err.message;
+    $('forgot-error').textContent = friendlyAuthError(err.message, 'reset');
   } finally {
     $('forgot-submit').disabled = false;
   }
