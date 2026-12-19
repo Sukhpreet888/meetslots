@@ -38,30 +38,47 @@
     <div class="container">
       <div class="grid2">
         <form class="card" id="day-form">
-          <h2>Create a day of time slots</h2>
-          <p class="muted" style="margin-top:0">Each slot gets its own meeting link, is recorded, and ends automatically.</p>
+          <h2>Create a weekly schedule</h2>
+          <p class="muted" style="margin-top:0">Each day and time gets its own link that stays the same every week, e.g. one link for every Monday 10:00–10:45. Every meeting is recorded and ends automatically.</p>
+          <div class="field">
+            <label>Days</label>
+            <div class="days" id="d-days">
+              <label><input type="checkbox" value="1" checked /><span>Mon</span></label>
+              <label><input type="checkbox" value="2" checked /><span>Tue</span></label>
+              <label><input type="checkbox" value="3" checked /><span>Wed</span></label>
+              <label><input type="checkbox" value="4" checked /><span>Thu</span></label>
+              <label><input type="checkbox" value="5" checked /><span>Fri</span></label>
+              <label><input type="checkbox" value="6" /><span>Sat</span></label>
+              <label><input type="checkbox" value="0" /><span>Sun</span></label>
+            </div>
+          </div>
           <div class="row">
-            <div class="field"><label for="d-date">Date</label><input type="date" id="d-date" required /></div>
             <div class="field"><label for="d-title">Title</label><input id="d-title" value="Meeting" /></div>
-          </div>
-          <div class="row">
             <div class="field"><label for="d-first">First starts at</label><input type="time" id="d-first" value="10:00" required /></div>
-            <div class="field"><label for="d-count">Number of slots</label><input type="number" id="d-count" value="10" min="1" max="48" required /></div>
           </div>
           <div class="row">
+            <div class="field"><label for="d-count">Slots per day</label><input type="number" id="d-count" value="10" min="1" max="48" required /></div>
             <div class="field"><label for="d-len">Length (min)</label><input type="number" id="d-len" value="45" min="5" max="720" required /></div>
-            <div class="field"><label for="d-gap">Break after each (min)</label><input type="number" id="d-gap" value="15" min="0" max="720" required /></div>
+            <div class="field"><label for="d-gap">Break (min)</label><input type="number" id="d-gap" value="15" min="0" max="720" required /></div>
           </div>
           <div class="preview" id="d-preview"></div>
           <div class="error" id="day-error"></div>
-          <button class="primary">Create slots</button>
+          <button class="primary">Create weekly slots</button>
         </form>
 
         <form class="card" id="one-form">
           <h2>Add a single slot</h2>
-          <p class="muted" style="margin-top:0">Any date and time you like.</p>
+          <p class="muted" style="margin-top:0">One weekly slot, or a one-time meeting on a date.</p>
           <div class="field"><label for="o-title">Title</label><input id="o-title" value="Meeting" /></div>
-          <div class="field"><label for="o-date">Date</label><input type="date" id="o-date" required /></div>
+          <div class="row">
+            <div class="field"><label for="o-repeat">Repeats</label>
+              <select id="o-repeat"><option value="weekly">Every week</option><option value="once">Once</option></select>
+            </div>
+            <div class="field" id="o-day-field"><label for="o-day">Day</label>
+              <select id="o-day"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="0">Sunday</option></select>
+            </div>
+            <div class="field hidden" id="o-date-field"><label for="o-date">Date</label><input type="date" id="o-date" /></div>
+          </div>
           <div class="row">
             <div class="field"><label for="o-start">Start</label><input type="time" id="o-start" value="10:00" required /></div>
             <div class="field"><label for="o-end">End</label><input type="time" id="o-end" value="10:45" required /></div>
@@ -74,7 +91,7 @@
       <div class="toolbar">
         <h1 style="margin:0">Your meetings</h1>
         <label class="muted" style="display:flex;gap:8px;align-items:center;margin:0">
-          <input type="checkbox" id="show-past" style="width:auto" /> Show ended meetings
+          <input type="checkbox" id="show-past" style="width:auto" /> Show ended one-time meetings
         </label>
       </div>
       <div id="slot-list"></div>

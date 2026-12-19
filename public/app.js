@@ -65,59 +65,81 @@ $('logout').onclick = async () => {
 };
 
 // ---------- Slot creation ----------
-function daySlots() {
-  const date = $('d-date').value, first = $('d-first').value;
-  const count = +$('d-count').value, len = +$('d-len').value, gap = +$('d-gap').value;
-  if (!date || !first || !count || !len) return [];
-  const base = toMs(date, first);
-  const title = $('d-title').value.trim() || 'Meeting';
-  return Array.from({ length: Math.min(count, 48) }, (_, i) => {
-    const start = base + i * (len + gap) * 60000;
-    return { title: count > 1 ? `${title} ${i + 1}` : title, start_at: start, end_at: start + len * 60000 };
-  });
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0]; // Monday first
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const fmtMin = (min) => fmtTime(new Date(2000, 0, 1, Math.floor(min / 60), min % 60).getTime());
+
+function weeklyPlan() {
+  const days = [...document.querySelectorAll('#d-days input:checked')].map((i) => +i.value);
+  const first = $('d-first').value, count = +$('d-count').value, len = +$('d-len').value, gap = +$('d-gap').value;
+  if (!first || !count || !len) return { days, times: [] };
+  const times = Array.from({ length: Math.min(count, 48) }, (_, i) => toMin(first) + i * (len + gap)).map((start) => ({ start, len }));
+  return { days, times };
 }
 function renderPreview() {
-  const s = daySlots();
-  $('d-preview').textContent = s.length ? s.map((x) => `${fmtTime(x.start_at)}–${fmtTime(x.end_at)}`).join(' · ') : '';
+  const { days, times } = weeklyPlan();
+  if (!days.length) return ($('d-preview').textContent = 'Pick at least one day.');
+  const dayList = DAY_ORDER.filter((d) => days.includes(d)).map((d) => DAY_NAMES[d].slice(0, 3)).join(', ');
+  const n = days.length * times.length;
+  $('d-preview').textContent = `Every ${dayList}: ${times.map((t) => `${fmtMin(t.start)}–${fmtMin(t.start + t.len)}`).join(' · ')}. ` +
+    `${n} permanent link${n === 1 ? '' : 's'}, one per day and time.`;
 }
-['d-date', 'd-first', 'd-count', 'd-len', 'd-gap', 'd-title'].forEach((id) => $(id).addEventListener('input', renderPreview));
+['d-first', 'd-count', 'd-len', 'd-gap', 'd-title'].forEach((id) => $(id).addEventListener('input', renderPreview));
+$('d-days').addEventListener('change', renderPreview);
 
-async function insertSlots(list) {
-  for (const s of list) {
-    if (s.end_at <= s.start_at) throw new Error('End time must be after start time.');
-    if (s.end_at - s.start_at > 12 * 3600e3) throw new Error('A meeting can be at most 12 hours long.');
-    if (s.end_at <= Date.now()) throw new Error('That time slot is already in the past.');
-  }
-  const rows = list.map((s) => ({
-    title: (s.title || 'Meeting').slice(0, 120),
-    start_at: new Date(s.start_at).toISOString(),
-    end_at: new Date(s.end_at).toISOString(),
-  }));
-  return check(await sb.from('ms_slots').insert(rows).select('id'));
+async function insertRows(rows) {
+  const out = [];
+  for (let i = 0; i < rows.length; i += 100) out.push(...check(await sb.from('ms_slots').insert(rows.slice(i, i + 100)).select('id')));
+  return out;
 }
+const weeklyRow = (title, day, start, len) => ({ title: (title || 'Meeting').slice(0, 120), recur_days: [day], start_min: start, duration_min: len, tz: TZ });
 
 $('day-form').onsubmit = async (e) => {
   e.preventDefault();
   $('day-error').textContent = '';
   try {
-    const slots = daySlots().filter((s) => s.end_at > Date.now());
-    if (!slots.length) throw new Error('All of those slots are already in the past.');
-    const r = await insertSlots(slots);
-    toast(`Created ${r.length} slot${r.length > 1 ? 's' : ''}, each with its own link.`);
+    const { days, times } = weeklyPlan();
+    if (!days.length) throw new Error('Pick at least one day.');
+    if (!times.length) throw new Error('Fill in the start time, number of slots and length.');
+    if (times.some((t) => t.start + t.len > 24 * 60)) throw new Error('Some slots would run past midnight. Use fewer slots, a shorter length or an earlier start.');
+    const title = $('d-title').value.trim() || 'Meeting';
+    const rows = [];
+    for (const d of DAY_ORDER.filter((x) => days.includes(x)))
+      times.forEach((t, i) => rows.push(weeklyRow(times.length > 1 ? `${title} ${i + 1}` : title, d, t.start, t.len)));
+    const r = await insertRows(rows);
+    toast(`Created ${r.length} weekly slot${r.length > 1 ? 's' : ''}. Each link stays the same every week.`, 3500);
     loadSlots();
   } catch (err) {
     $('day-error').textContent = err.message;
   }
 };
+
+$('o-repeat').onchange = () => {
+  const weekly = $('o-repeat').value === 'weekly';
+  $('o-day-field').classList.toggle('hidden', !weekly);
+  $('o-date-field').classList.toggle('hidden', weekly);
+};
 $('one-form').onsubmit = async (e) => {
   e.preventDefault();
   $('one-error').textContent = '';
-  const date = $('o-date').value;
-  const start = toMs(date, $('o-start').value);
-  let end = toMs(date, $('o-end').value);
-  if (end <= start) end += 24 * 3600 * 1000; // e.g. 23:30 → 00:15 next day
   try {
-    await insertSlots([{ title: $('o-title').value.trim(), start_at: start, end_at: end }]);
+    const title = $('o-title').value.trim() || 'Meeting';
+    const sMin = toMin($('o-start').value);
+    let eMin = toMin($('o-end').value);
+    if (eMin <= sMin) eMin += 24 * 60; // e.g. 23:30 → 00:15 next day
+    const len = eMin - sMin;
+    if (len < 5 || len > 720) throw new Error('A meeting must be between 5 minutes and 12 hours long.');
+    if ($('o-repeat').value === 'weekly') {
+      await insertRows([weeklyRow(title, +$('o-day').value, sMin, len)]);
+    } else {
+      const date = $('o-date').value;
+      if (!date) throw new Error('Pick a date.');
+      const start = toMs(date, $('o-start').value), end = start + len * 60000;
+      if (end <= Date.now()) throw new Error('That time slot is already in the past.');
+      await insertRows([{ title, start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString() }]);
+    }
     toast('Slot added.');
     loadSlots();
   } catch (err) {
@@ -127,24 +149,23 @@ $('one-form').onsubmit = async (e) => {
 
 // ---------- Slot list ----------
 let slots = [];
+const expanded = new Set(); // slots whose full recording list is shown
 const folderOf = (slot, rec) => `${slot.code}/${rec.id}-${rec.upload_key}`;
 async function loadSlots() {
   try {
     const rows = check(await sb.from('ms_slots')
-      .select('id, title, code, start_at, end_at, ended_early_at, ms_recordings(id, upload_key, started_at, finished_at, parts, size)')
-      .order('start_at'));
-    slots = rows.map((s) => {
-      const end = Date.parse(s.end_at), early = s.ended_early_at ? Date.parse(s.ended_early_at) : Infinity;
-      return {
-        ...s,
-        start_at: Date.parse(s.start_at),
-        end_at: Math.min(end, early),
-        recordings: s.ms_recordings
-          .filter((r) => r.parts > 0)
-          .map((r) => ({ ...r, started_at: Date.parse(r.started_at) }))
-          .sort((a, b) => a.started_at - b.started_at),
-      };
-    });
+      .select('id, title, code, recur_days, start_min, duration_min, tz, occ_start:ms_occ_start, occ_end:ms_occ_end, ms_recordings(id, upload_key, started_at, finished_at, parts, size, occ_start)')
+      .order('id'));
+    slots = rows.map((s) => ({
+      ...s,
+      weekly: !!s.recur_days,
+      start_at: Date.parse(s.occ_start),
+      end_at: Date.parse(s.occ_end),
+      recordings: s.ms_recordings
+        .filter((r) => r.parts > 0)
+        .map((r) => ({ ...r, started_at: Date.parse(r.started_at), occ_start: r.occ_start ? Date.parse(r.occ_start) : Date.parse(r.started_at) }))
+        .sort((a, b) => b.started_at - a.started_at), // newest first
+    }));
     renderSlots();
   } catch (err) {
     toast(err.message);
@@ -154,48 +175,76 @@ function statusOf(s) {
   const now = Date.now();
   return now < s.start_at ? 'upcoming' : now < s.end_at ? 'live' : 'ended';
 }
+const fmtShortDate = (ms) => new Date(ms).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+
+function slotRow(s) {
+  const st = statusOf(s);
+  const tzNote = s.weekly && s.tz !== TZ ? ` <span class="muted" title="Created in ${esc(s.tz)} time">(${esc(s.tz)})</span>` : '';
+  const badge = s.weekly ? (st === 'live' ? '<span class="badge live">live now</span>' : '<span class="badge weekly">weekly</span>') : `<span class="badge ${st}">${st}</span>`;
+  const next = s.weekly && st !== 'live' ? `<div class="next">Next: ${esc(fmtShortDate(s.start_at))}</div>` : '';
+  const recs = expanded.has(s.id) ? s.recordings : s.recordings.slice(0, 6);
+  // Number parts within the same meeting (e.g. if the recorder changed mid-meeting).
+  const partOf = (r) => {
+    const same = s.recordings.filter((x) => x.occ_start === r.occ_start).sort((a, b) => a.started_at - b.started_at);
+    return same.length > 1 ? ` · part ${same.indexOf(r) + 1}` : '';
+  };
+  return `
+    <div class="slot" data-id="${s.id}">
+      <div><div class="time">${fmtTime(s.start_at)} – ${fmtTime(s.end_at)}</div>${next}</div>
+      <div>
+        <div class="title">${esc(s.title)}${badge}${tzNote}</div>
+        <div class="link">${esc(linkFor(s.code))}</div>
+      </div>
+      <div class="actions">
+        <button class="small" data-act="copy">Copy link</button>
+        ${st !== 'ended' ? `<a class="btn small ${st === 'live' ? 'primary' : ''}" href="/room/${s.code}" target="_blank">${st === 'live' ? 'Join now' : 'Open'}</a>` : ''}
+        ${st === 'live' ? '<button class="small danger" data-act="end">End now</button>' : ''}
+        <button class="small danger" data-act="delete" title="Delete slot">Delete</button>
+      </div>
+      ${s.recordings.length ? `<div class="recs"><span class="muted" style="align-self:center">Recordings:</span>${recs.map((r) => `
+        <span class="rec">
+          ${esc(fmtShortDate(r.started_at))}, ${fmtTime(r.started_at)}${partOf(r)} · ${fmtSize(r.size)}${r.finished_at || Date.now() > s.end_at || r.occ_start !== s.start_at ? '' : ' · recording…'}
+          <button class="small" data-act="play" data-rec="${r.id}">Play</button>
+          <button class="small" data-act="download" data-rec="${r.id}">Download</button>
+          <button class="small danger" data-act="delrec" data-rec="${r.id}" title="Delete recording">✕</button>
+        </span>`).join('')}
+        ${s.recordings.length > 6 ? `<button class="small" data-act="morerecs">${expanded.has(s.id) ? 'Show fewer' : `Show all ${s.recordings.length}`}</button>` : ''}
+      </div>` : ''}
+    </div>`;
+}
+
 function renderSlots() {
   const showPast = $('show-past').checked;
-  const list = slots.filter((s) => showPast || statusOf(s) !== 'ended' || (s.recordings.length && Date.now() - s.end_at < 24 * 3600e3));
+  const weekly = slots.filter((s) => s.weekly);
+  const once = slots.filter((s) => !s.weekly && (showPast || statusOf(s) !== 'ended' || (s.recordings.length && Date.now() - s.end_at < 24 * 3600e3)));
   const el = $('slot-list');
-  if (!list.length) {
-    el.innerHTML = `<div class="empty">No ${showPast ? '' : 'upcoming '}meetings yet. Create a day of slots above.</div>`;
+  if (!weekly.length && !once.length) {
+    el.innerHTML = '<div class="empty">No meetings yet. Create a weekly schedule above.</div>';
     return;
   }
-  const byDay = new Map();
-  for (const s of list) {
-    const k = localDate(new Date(s.start_at));
-    if (!byDay.has(k)) byDay.set(k, []);
-    byDay.get(k).push(s);
+  let html = '';
+  if (weekly.length) {
+    // Group by the weekday each slot falls on in the viewer's time zone.
+    const byDay = new Map(DAY_ORDER.map((d) => [d, []]));
+    for (const s of weekly) byDay.get(new Date(s.start_at).getDay()).push(s);
+    html += '<h2 class="section-title">Weekly meetings <span class="muted">· same link every week</span></h2>';
+    for (const [d, list] of byDay) {
+      if (!list.length) continue;
+      list.sort((a, b) => (new Date(a.start_at).getHours() * 60 + new Date(a.start_at).getMinutes()) - (new Date(b.start_at).getHours() * 60 + new Date(b.start_at).getMinutes()));
+      html += `<div class="day"><h2>Every ${DAY_NAMES[d]}</h2>${list.map(slotRow).join('')}</div>`;
+    }
   }
-  el.innerHTML = [...byDay.values()].map((day) => `
-    <div class="day">
-      <h2>${esc(fmtDay(day[0].start_at))}</h2>
-      ${day.map((s) => {
-        const st = statusOf(s);
-        return `
-        <div class="slot" data-id="${s.id}">
-          <div class="time">${fmtTime(s.start_at)} – ${fmtTime(s.end_at)}</div>
-          <div>
-            <div class="title">${esc(s.title)}<span class="badge ${st}">${st}</span></div>
-            <div class="link">${esc(linkFor(s.code))}</div>
-          </div>
-          <div class="actions">
-            <button class="small" data-act="copy">Copy link</button>
-            ${st !== 'ended' ? `<a class="btn small ${st === 'live' ? 'primary' : ''}" href="/room/${s.code}" target="_blank">${st === 'live' ? 'Join now' : 'Open'}</a>` : ''}
-            ${st === 'live' ? '<button class="small danger" data-act="end">End now</button>' : ''}
-            <button class="small danger" data-act="delete" title="Delete slot">Delete</button>
-          </div>
-          ${s.recordings.length ? `<div class="recs"><span class="muted" style="align-self:center">Recordings:</span>${s.recordings.map((r, i) => `
-            <span class="rec">
-              ${s.recordings.length > 1 ? `Part ${i + 1} · ` : ''}${fmtTime(r.started_at)} · ${fmtSize(r.size)}${r.finished_at || st === 'ended' ? '' : ' · recording…'}
-              <button class="small" data-act="play" data-rec="${r.id}">Play</button>
-              <button class="small" data-act="download" data-rec="${r.id}">Download</button>
-              <button class="small danger" data-act="delrec" data-rec="${r.id}" title="Delete recording">✕</button>
-            </span>`).join('')}</div>` : ''}
-        </div>`;
-      }).join('')}
-    </div>`).join('');
+  if (once.length) {
+    html += '<h2 class="section-title">One-time meetings</h2>';
+    const byDate = new Map();
+    for (const s of once.sort((a, b) => a.start_at - b.start_at)) {
+      const k = localDate(new Date(s.start_at));
+      if (!byDate.has(k)) byDate.set(k, []);
+      byDate.get(k).push(s);
+    }
+    for (const list of byDate.values()) html += `<div class="day"><h2>${esc(fmtDay(list[0].start_at))}</h2>${list.map(slotRow).join('')}</div>`;
+  }
+  el.innerHTML = html;
 }
 $('show-past').onchange = renderSlots;
 
@@ -242,18 +291,21 @@ $('slot-list').onclick = async (e) => {
   const act = btn.dataset.act;
   const label = btn.textContent;
   try {
-    if (act === 'copy') {
+    if (act === 'morerecs') {
+      expanded.has(slot.id) ? expanded.delete(slot.id) : expanded.add(slot.id);
+      return renderSlots();
+    } else if (act === 'copy') {
       await navigator.clipboard.writeText(linkFor(slot.code)).catch(() => prompt('Copy this link:', linkFor(slot.code)));
       toast('Link copied.');
     } else if (act === 'end') {
-      if (!confirm(`End "${slot.title}" now for everyone?`)) return;
+      if (!confirm(`End "${slot.title}" now for everyone?${slot.weekly ? ' Only today\'s meeting ends; the link works again next week.' : ''}`)) return;
       check(await sb.from('ms_slots').update({ ended_early_at: new Date().toISOString() }).eq('id', slot.id));
       const ch = sb.channel(`ms-room-${slot.code}`);
       await ch.send({ type: 'broadcast', event: 'end', payload: { reason: 'The host ended the meeting.' } }).catch(() => {});
       sb.removeChannel(ch);
       loadSlots();
     } else if (act === 'delete') {
-      if (!confirm(`Delete "${slot.title}"? Its link will stop working and its recordings will be deleted.`)) return;
+      if (!confirm(`Delete "${slot.title}"${slot.weekly ? ' (every week)' : ''}? Its link will stop working and all its recordings will be deleted.`)) return;
       btn.disabled = true;
       for (const r of slot.recordings) await removeFolder(folderOf(slot, r));
       check(await sb.from('ms_slots').delete().eq('id', slot.id));
@@ -303,8 +355,8 @@ function showDashboard(user) {
   $('auth-view').classList.add('hidden');
   $('dash-view').classList.remove('hidden');
   $('me-name').textContent = user.user_metadata?.name || user.email;
-  $('d-date').value = localDate(new Date(Date.now() + 86400000));
   $('o-date').value = localDate(new Date());
+  $('o-date').min = localDate(new Date());
   renderPreview();
   loadSlots();
   setInterval(loadSlots, 20000);

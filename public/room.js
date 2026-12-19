@@ -6,6 +6,7 @@ const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.
 const MAX_PEOPLE = 12;
 const show = (id, on = true) => $(id).classList.toggle('hidden', !on);
 const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fmtDate = (ms) => new Date(ms).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
 const fmtDur = (ms) => {
   const s = Math.max(0, Math.ceil(ms / 1000));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
@@ -53,11 +54,12 @@ async function init() {
   endAt = info.end_at;
   document.title = `${info.title} · MeetSlots`;
   $('r-title').textContent = info.title;
-  $('r-time').textContent = `${fmtTime(info.start_at)} – ${fmtTime(info.end_at)}`;
+  const weekday = new Date(info.start_at).toLocaleDateString([], { weekday: 'long' });
+  $('r-time').textContent = `${info.recurring ? `Every ${weekday} · ` : ''}${fmtTime(info.start_at)} – ${fmtTime(info.end_at)}`;
   if (info.status === 'ended') return showMessage('This meeting has ended', `It was scheduled for ${new Date(info.start_at).toLocaleString()} – ${fmtTime(info.end_at)}.`, { home: info.is_host });
 
   $('l-title').textContent = info.title;
-  $('l-host').textContent = `Hosted by ${info.host_name} · ${new Date(info.start_at).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}, ${fmtTime(info.start_at)} – ${fmtTime(info.end_at)}`;
+  $('l-host').textContent = `Hosted by ${info.host_name} · ${info.recurring ? `Every ${weekday}, ${fmtTime(info.start_at)} – ${fmtTime(info.end_at)}. ${info.status === 'live' ? 'This week’s meeting is on now.' : `Next: ${fmtDate(info.start_at)}.`}` : `${fmtDate(info.start_at)}, ${fmtTime(info.start_at)} – ${fmtTime(info.end_at)}`}`;
   $('l-end').textContent = fmtTime(info.end_at);
   const { data: { session } } = await sb.auth.getSession();
   $('l-name').value = (info.is_host && session?.user.user_metadata?.name) || localStorage.getItem('meet-name') || '';
@@ -333,8 +335,9 @@ async function pollRoom() {
   try {
     const r = await fetchRoom();
     if (!r) return endMeeting('The host deleted this meeting.');
+    // For weekly meetings, a different occurrence means this week's meeting is over.
+    if (r.status !== 'live' || r.start_at !== info.start_at) return endMeeting('The host ended the meeting.');
     endAt = r.end_at;
-    if (r.status === 'ended') endMeeting('This meeting has ended.');
   } catch { /* offline: the local timer still ends the meeting */ }
 }
 
@@ -403,7 +406,7 @@ $('c-leave').onclick = async () => {
   setBanner('Leaving — saving recording…');
   await stopRecording();
   cleanup();
-  showMessage('You left the meeting', `It's still open until ${fmtTime(endAt)}.`, { rejoin: now() < endAt });
+  showMessage('You left the meeting', now() < endAt ? `It's still open until ${fmtTime(endAt)}.` : 'The meeting time is over.', { rejoin: now() < endAt });
 };
 $('c-end').onclick = async () => {
   if (!confirm('End this meeting for everyone?')) return;
@@ -458,7 +461,12 @@ async function endMeeting(reason) {
   setBanner('Meeting ending — saving recording…');
   await stopRecording();
   cleanup();
-  showMessage('Meeting ended', reason || 'This meeting slot has ended.', { home: info?.is_host });
+  let body = reason || 'This meeting slot has ended.';
+  if (info?.recurring) {
+    const next = await fetchRoom().catch(() => null);
+    if (next && next.start_at > info.start_at) body += ` This is a weekly meeting: the same link opens again on ${fmtDate(next.start_at)} at ${fmtTime(next.start_at)}.`;
+  }
+  showMessage('Meeting ended', body, { home: info?.is_host });
 }
 
 function cleanup() {
